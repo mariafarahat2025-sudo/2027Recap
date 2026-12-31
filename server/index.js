@@ -340,7 +340,7 @@ app.get('/api/clips/:id/video', requireAuth, (req, res) => {
   res.sendFile(filePath, { headers: { 'Cache-Control': 'private, max-age=3600' } });
 });
 
-app.get('/api/recap/:year?', requireAuth, (req, res) => {
+function recapHandler(req, res) {
   const user = req.user;
   const offset = user.settings.timezoneOffset || 0;
   const year = Number(req.params.year) || yearOf(offset);
@@ -360,7 +360,10 @@ app.get('/api/recap/:year?', requireAuth, (req, res) => {
     totalSeconds: clips.reduce((sum, c) => sum + c.duration, 0),
     clips: clips.map((c) => clipView(user, c)),
   });
-});
+}
+
+app.get('/api/recap', requireAuth, recapHandler);
+app.get('/api/recap/:year', requireAuth, recapHandler);
 
 /* ------------------------------- notifications ------------------------------- */
 
