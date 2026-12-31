@@ -48,12 +48,12 @@ function useInAppReminder(me) {
 }
 
 export default function App() {
-  const [remind, dismissRemind] = useInAppReminder(me);
   const [me, setMe] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('today');
   const [capturing, setCapturing] = useState(false);
   const [toast, setToast] = useState('');
+  const [remind, dismissRemind] = useInAppReminder(me);
 
   const refresh = useCallback(async () => {
     try {
