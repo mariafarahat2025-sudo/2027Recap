@@ -8,7 +8,47 @@ import Capture from './components/Capture.jsx';
 import Recap from './components/Recap.jsx';
 import Settings from './components/Settings.jsx';
 
+// Shows an inside-the-app nudge at the chosen reminder time when push
+// notifications are not available (unsupported browser or permission denied).
+function useInAppReminder(me) {
+  const [show, setShow] = useState(false);
+
+  useEffect(() => {
+    if (!me?.user?.settings?.started) {
+      setShow(false);
+      return undefined;
+    }
+    const check = () => {
+      const s = me.user.settings;
+      const hhmm = new Date().toTimeString().slice(0, 5);
+      const pushLive = 'Notification' in window && Notification.permission === 'granted';
+      let dismissed = null;
+      try {
+        dismissed = localStorage.getItem('yr365_remind_dismissed');
+      } catch {
+        dismissed = null;
+      }
+      setShow(!pushLive && !me.todayClip && dismissed !== me.today && hhmm >= (s.reminderTime || '20:00'));
+    };
+    check();
+    const t = setInterval(check, 30000);
+    return () => clearInterval(t);
+  }, [me]);
+
+  const dismiss = () => {
+    try {
+      localStorage.setItem('yr365_remind_dismissed', me.today);
+    } catch {
+      // ignore storage failures
+    }
+    setShow(false);
+  };
+
+  return [show, dismiss];
+}
+
 export default function App() {
+  const [remind, dismissRemind] = useInAppReminder(me);
   const [me, setMe] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('today');
@@ -66,6 +106,14 @@ export default function App() {
   return (
     <div className="app">
       <main className="main">
+        {remind && (
+          <div className="reminder-banner" role="status">
+            <span>⏰ It’s {me.user.settings.reminderTime} — today’s second isn’t filmed yet.</span>
+            <button type="button" onClick={dismissRemind} aria-label="Dismiss reminder">
+              ✕
+            </button>
+          </div>
+        )}
         {tab === 'today' && <Today me={me} onOpenCapture={() => setCapturing(true)} />}
         {tab === 'recap' && <Recap me={me} />}
         {tab === 'settings' && <Settings me={me} onMe={setMe} onLogout={logout} />}
