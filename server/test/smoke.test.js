@@ -10,7 +10,7 @@ process.env.NODE_ENV = 'test';
 
 const { default: app } = await import('../index.js');
 
-const server = app.listen(0, '127.0.0.1');
+const server = app.listen(0, '0.0.0.0');
 await new Promise((r) => server.once('listening', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
