@@ -838,3 +838,28 @@ input:focus {
   max-width: 90vw;
   text-align: center;
 }
+
+/* ---------------------------- in-app reminder ---------------------------- */
+
+.reminder-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  background: rgba(139, 124, 255, 0.16);
+  border: 1px solid rgba(139, 124, 255, 0.45);
+  color: var(--text);
+  border-radius: 14px;
+  padding: 0.7rem 0.9rem;
+  font-size: 0.82rem;
+  margin-bottom: 0.9rem;
+}
+
+.reminder-banner button {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 0.9rem;
+  cursor: pointer;
+  padding: 0.2rem 0.4rem;
+}
