@@ -27,7 +27,12 @@ export async function enablePush(publicKey, reminderTime) {
   if (!pushSupported()) throw new Error('This browser does not support notifications.');
   const reg = await navigator.serviceWorker.register('/sw.js');
   await navigator.serviceWorker.ready;
-  const permission = await Notification.requestPermission();
+  const permission = await Promise.race([
+    Notification.requestPermission(),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('The notification prompt did not answer. Allow notifications in your browser site settings, then try again.')), 12000),
+    ),
+  ]);
   if (permission !== 'granted') throw new Error('Notifications are blocked in your browser settings.');
 
   let sub = await reg.pushManager.getSubscription();

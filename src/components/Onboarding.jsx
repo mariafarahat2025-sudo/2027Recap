@@ -13,22 +13,25 @@ export default function Onboarding({ me, onDone }) {
     if (!revealMode) return;
     setError('');
     setBusy(true);
+    let next;
     try {
-      let next = await api.startYear({ revealMode, reminderTime });
-      // Ask for notification permission right after the year starts, then store the subscription.
-      try {
-        const sub = await enablePush(next.vapidPublicKey, reminderTime);
-        next = (await api.subscribePush({ subscription: sub, reminderTime })).me;
-        localStorage.setItem('yr365_push', 'on');
-      } catch {
-        // Permission denied or unsupported: the reminder still shows inside the app.
-      }
-      onDone(next);
+      next = await api.startYear({ revealMode, reminderTime });
     } catch (err) {
       setError(err.message);
-    } finally {
       setBusy(false);
+      return;
     }
+    setBusy(false);
+    // Opening the year must never wait on the browser's notification prompt.
+    // Ask for permission in the background, then store the push subscription.
+    const started = next;
+    enablePush(started.vapidPublicKey, reminderTime)
+      .then((sub) => api.subscribePush({ subscription: sub, reminderTime }))
+      .then(() => localStorage.setItem('yr365_push', 'on'))
+      .catch(() => {
+        // Denied or unsupported: the in-app reminder still covers the daily nudge.
+      });
+    onDone(started);
   }
 
   return (

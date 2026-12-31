@@ -251,7 +251,6 @@ app.post('/api/year/start', requireAuth, (req, res) => {
   s.timezoneOffset = offsetFrom(req, s.timezoneOffset || 0);
   s.year = yearOf(s.timezoneOffset);
   if (validTime(reminderTime)) s.reminderTime = reminderTime;
-  s.remindersEnabled = true;
   save();
   res.json(meView(req.user));
 });
