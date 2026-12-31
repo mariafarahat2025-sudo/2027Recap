@@ -13,6 +13,7 @@ const DEFAULTS = () => ({
   sessions: {},
   clips: [],
   subs: [],
+  recaps: [],
 });
 
 let db = load();

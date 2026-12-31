@@ -19,6 +19,8 @@ const MIN_CLIP_SEC = 1;
 const MAX_BYTES = 60 * 1024 * 1024;
 const COOKIE = 'yr_session';
 const SESSION_DAYS = 60;
+const JOURNEY_YEAR = 2027;
+const MAX_RECAPS = 20;
 
 /* ---------------------------------- helpers --------------------------------- */
 
@@ -36,8 +38,16 @@ function unlockAt(year, offsetMin = 0) {
   return Date.UTC(year + 1, 0, 1) + offsetMin * 60000;
 }
 
-function yearOf(offsetMin = 0) {
-  return Number(localDate(offsetMin).slice(0, 4));
+// The journey year is fixed to JOURNEY_YEAR: until that calendar year arrives,
+// the journey follows the same month/day mapped onto JOURNEY_YEAR.
+function journeyYear(offsetMin = 0, ts = Date.now()) {
+  return Math.max(Number(localDate(offsetMin, ts).slice(0, 4)), JOURNEY_YEAR);
+}
+
+function journeyDate(offsetMin = 0, ts = Date.now()) {
+  const date = localDate(offsetMin, ts);
+  const year = journeyYear(offsetMin, ts);
+  return Number(date.slice(0, 4)) === year ? date : `${year}${date.slice(4)}`;
 }
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
@@ -203,8 +213,8 @@ app.post('/api/auth/logout', (req, res) => {
 function meView(user) {
   const s = user.settings;
   const offset = s.timezoneOffset || 0;
-  const today = localDate(offset);
-  const year = yearOf(offset);
+  const today = journeyDate(offset);
+  const year = journeyYear(offset);
   const clips = data().clips.filter((c) => c.userId === user.id);
   const yearClips = clips.filter((c) => c.date.startsWith(`${year}-`));
   const todayClip = clips.find((c) => c.date === today) || null;
@@ -249,7 +259,7 @@ app.post('/api/year/start', requireAuth, (req, res) => {
   s.started = true;
   s.revealMode = revealMode;
   s.timezoneOffset = offsetFrom(req, s.timezoneOffset || 0);
-  s.year = yearOf(s.timezoneOffset);
+  s.year = journeyYear(s.timezoneOffset);
   if (validTime(reminderTime)) s.reminderTime = reminderTime;
   save();
   res.json(meView(req.user));
@@ -287,7 +297,27 @@ app.post(
     const user = req.user;
     const offset = offsetFrom(req, user.settings.timezoneOffset || 0);
     user.settings.timezoneOffset = offset;
-    const date = localDate(offset);
+    const today = journeyDate(offset);
+    const thisYear = journeyYear(offset);
+    let date = today;
+
+    // Optional x-date header: add or replace a clip for an earlier day of the journey year.
+    const requested = req.headers['x-date'];
+    if (requested !== undefined && requested !== '') {
+      if (typeof requested !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(requested)) {
+        return res.status(400).json({ error: 'That clip date is not valid.' });
+      }
+      if (new Date(`${requested}T00:00:00Z`).toISOString().slice(0, 10) !== requested) {
+        return res.status(400).json({ error: 'That clip date is not valid.' });
+      }
+      if (Number(requested.slice(0, 4)) !== thisYear) {
+        return res.status(400).json({ error: `Clips can only be added to your ${thisYear} year.` });
+      }
+      if (requested > today) {
+        return res.status(400).json({ error: 'That day has not happened yet.' });
+      }
+      date = requested;
+    }
 
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (!body.length) return res.status(400).json({ error: 'No video was received.' });
@@ -339,10 +369,23 @@ app.get('/api/clips/:id/video', requireAuth, (req, res) => {
   res.sendFile(filePath, { headers: { 'Cache-Control': 'private, max-age=3600' } });
 });
 
+app.delete('/api/clips/:id', requireAuth, (req, res) => {
+  const user = req.user;
+  const clip = data().clips.find((c) => c.id === req.params.id && c.userId === user.id);
+  if (!clip) return res.status(404).json({ error: 'Clip not found.' });
+  removeClipFile(clip);
+  data().clips = data().clips.filter((c) => c.id !== clip.id);
+  for (const recap of data().recaps || []) {
+    if (recap.userId === user.id) recap.clipIds = recap.clipIds.filter((id) => id !== clip.id);
+  }
+  save();
+  res.json({ ok: true, me: meView(user) });
+});
+
 function recapHandler(req, res) {
   const user = req.user;
   const offset = user.settings.timezoneOffset || 0;
-  const year = Number(req.params.year) || yearOf(offset);
+  const year = Number(req.params.year) || journeyYear(offset);
   if (!Number.isInteger(year) || year < 2000 || year > 2100) {
     return res.status(400).json({ error: 'Invalid year.' });
   }
@@ -363,6 +406,78 @@ function recapHandler(req, res) {
 
 app.get('/api/recap', requireAuth, recapHandler);
 app.get('/api/recap/:year', requireAuth, recapHandler);
+
+/* ------------------------------ custom recaps ------------------------------- */
+
+function customRecapView(user, recap) {
+  const clips = (recap.clipIds || [])
+    .map((id) => data().clips.find((c) => c.id === id && c.userId === user.id))
+    .filter(Boolean)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const unlock = unlockAt(recap.year, user.settings.timezoneOffset || 0);
+  const locked = user.settings.revealMode === 'surprise' && Date.now() < unlock;
+  return {
+    id: recap.id,
+    year: recap.year,
+    title: recap.title,
+    createdAt: recap.createdAt,
+    locked,
+    unlockAt: unlock,
+    clipCount: clips.length,
+    totalSeconds: clips.reduce((sum, c) => sum + c.duration, 0),
+    clips: clips.map((c) => clipView(user, c)),
+  };
+}
+
+app.get('/api/recaps', requireAuth, (req, res) => {
+  const list = (data().recaps || [])
+    .filter((r) => r.userId === req.user.id)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((r) => customRecapView(req.user, r));
+  res.json({ recaps: list });
+});
+
+app.post('/api/recaps', requireAuth, (req, res) => {
+  const user = req.user;
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 60) : '';
+  if (!title) return res.status(400).json({ error: 'Give your recap a title.' });
+  const offset = user.settings.timezoneOffset || 0;
+  const year = Number(req.body?.year) || journeyYear(offset);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    return res.status(400).json({ error: 'Invalid year.' });
+  }
+  const mine = (data().recaps || []).filter((r) => r.userId === user.id);
+  if (mine.length >= MAX_RECAPS) {
+    return res.status(409).json({ error: `You can keep up to ${MAX_RECAPS} recaps. Delete one to make room.` });
+  }
+  const yearClips = data()
+    .clips.filter((c) => c.userId === user.id && c.date.startsWith(`${year}-`))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  let ids;
+  if (Array.isArray(req.body?.clipIds)) {
+    const allowed = new Set(yearClips.map((c) => c.id));
+    ids = [...new Set(req.body.clipIds.filter((id) => allowed.has(id)))];
+    if (!ids.length) return res.status(400).json({ error: 'Pick at least one clip from this year.' });
+  } else {
+    ids = yearClips.map((c) => c.id);
+  }
+  if (!ids.length) {
+    return res.status(400).json({ error: 'Film at least one second before making a recap.' });
+  }
+  const recap = { id: uid(6), userId: user.id, year, title, clipIds: ids, createdAt: Date.now() };
+  if (!Array.isArray(data().recaps)) data().recaps = [];
+  data().recaps.push(recap);
+  save();
+  res.status(201).json({ recap: customRecapView(user, recap) });
+});
+
+app.delete('/api/recaps/:id', requireAuth, (req, res) => {
+  const recap = (data().recaps || []).find((r) => r.id === req.params.id && r.userId === req.user.id);
+  if (!recap) return res.status(404).json({ error: 'Recap not found.' });
+  data().recaps = data().recaps.filter((r) => r.id !== recap.id);
+  save();
+  res.json({ ok: true });
+});
 
 /* ------------------------------- notifications ------------------------------- */
 
@@ -445,7 +560,7 @@ export async function runReminders(now = Date.now()) {
     const s = user.settings;
     if (!s.started || !s.remindersEnabled || !hasSub(user.id)) continue;
     const offset = s.timezoneOffset || 0;
-    const date = localDate(offset, now);
+    const date = journeyDate(offset, now);
     if (user.lastNotifiedDate === date) continue;
     if (data().clips.some((c) => c.userId === user.id && c.date === date)) continue;
     if (localTime(offset, now) < s.reminderTime) continue;
