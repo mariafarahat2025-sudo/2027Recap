@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './lib/api.js';
 import { registerServiceWorker } from './lib/push.js';
+import { seasonOf } from './lib/season.js';
 import Auth from './components/Auth.jsx';
 import Onboarding from './components/Onboarding.jsx';
 import Today from './components/Today.jsx';
+import Calendar from './components/Calendar.jsx';
 import Capture from './components/Capture.jsx';
 import Recap from './components/Recap.jsx';
 import Settings from './components/Settings.jsx';
@@ -51,7 +53,8 @@ export default function App() {
   const [me, setMe] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('today');
-  const [capturing, setCapturing] = useState(false);
+  const [capture, setCapture] = useState(null); // { date, hasClip } | null
+  const [tick, setTick] = useState(0);
   const [toast, setToast] = useState('');
   const [remind, dismissRemind] = useInAppReminder(me);
 
@@ -74,10 +77,26 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Seasonal theme: the whole app takes the colours of the current season.
+  const started = Boolean(me?.user?.settings?.started);
+  const today = me?.today;
+  useEffect(() => {
+    if (!started || !today) return;
+    const season = seasonOf(today);
+    document.documentElement.dataset.season = season.key;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', season.themeColor || '#07090f');
+  }, [started, today]);
+
   async function logout() {
     await api.logout().catch(() => {});
     setMe(null);
     setTab('today');
+    setCapture(null);
+  }
+
+  function openCaptureForToday() {
+    setCapture({ date: null, hasClip: Boolean(me.todayClip) });
   }
 
   if (loading) {
@@ -103,6 +122,8 @@ export default function App() {
     );
   }
 
+  const season = seasonOf(me.today);
+
   return (
     <div className="app">
       <main className="main">
@@ -114,8 +135,17 @@ export default function App() {
             </button>
           </div>
         )}
-        {tab === 'today' && <Today me={me} onOpenCapture={() => setCapturing(true)} />}
-        {tab === 'recap' && <Recap me={me} />}
+        {tab === 'today' && <Today me={me} onOpenCapture={openCaptureForToday} />}
+        {tab === 'calendar' && (
+          <Calendar
+            me={me}
+            tick={tick}
+            onMe={setMe}
+            onToast={setToast}
+            onCapture={(date, hasClip) => setCapture({ date, hasClip })}
+          />
+        )}
+        {tab === 'recap' && <Recap me={me} tick={tick} />}
         {tab === 'settings' && <Settings me={me} onMe={setMe} onLogout={logout} />}
       </main>
 
@@ -123,27 +153,46 @@ export default function App() {
         <button className={tab === 'today' ? 'on' : ''} onClick={() => setTab('today')} type="button">
           <span>●</span>Today
         </button>
+        <button className={tab === 'calendar' ? 'on' : ''} onClick={() => setTab('calendar')} type="button">
+          <span>▦</span>Calendar
+        </button>
         <button className={tab === 'recap' ? 'on' : ''} onClick={() => setTab('recap')} type="button">
-          <span>▦</span>Recap
+          <span>🎬</span>Recaps
         </button>
         <button className={tab === 'settings' ? 'on' : ''} onClick={() => setTab('settings')} type="button">
           <span>⚙</span>Settings
         </button>
       </nav>
 
-      {capturing && (
+      {capture && (
         <Capture
-          hasClipToday={Boolean(me.todayClip)}
-          onClose={() => setCapturing(false)}
+          date={capture.date}
+          hasClip={capture.hasClip}
+          onClose={() => setCapture(null)}
           onSaved={(res) => {
             setMe(res.me);
-            setCapturing(false);
-            setToast(res.clip.locked ? 'Saved — sealed until your year ends 🎁' : 'Added to your recap ✓');
+            setCapture(null);
+            setTick((t) => t + 1);
+            const target = capture.date;
+            if (res.clip.locked) {
+              setToast('Saved — sealed until your year ends 🎁');
+            } else if (target && target !== res.me.today) {
+              setToast('Saved for that day ✓');
+            } else {
+              setToast('Added to your recap ✓');
+            }
           }}
         />
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+      <span className="season-flag" aria-hidden="true">
+        {season.emoji}
+      </span>
     </div>
   );
 }

@@ -1,12 +1,25 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { enablePush, disablePush, pushSupported } from '../lib/push.js';
+import { canPromptInstall, isStandalone, onInstallChange, promptInstall } from '../lib/install.js';
 
 export default function Settings({ me, onMe, onLogout }) {
   const s = me.user.settings;
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [canInstall, setCanInstall] = useState(canPromptInstall());
+  const standalone = isStandalone();
+
+  useEffect(() => onInstallChange(() => setCanInstall(canPromptInstall())), []);
+
+  async function installApp() {
+    setError('');
+    setMessage('');
+    const accepted = await promptInstall();
+    setCanInstall(canPromptInstall());
+    if (accepted) setMessage('Installed — look for 2027Recap on your home screen 🎉');
+  }
 
   async function patch(payload) {
     setError('');
@@ -143,6 +156,29 @@ export default function Settings({ me, onMe, onLogout }) {
             This browser doesn’t support push notifications. You’ll still see a reminder banner inside the app at{' '}
             {s.reminderTime}.
           </p>
+        )}
+      </section>
+
+      <section className="card">
+        <h3>Install the app</h3>
+        {standalone ? (
+          <p className="muted">You’re already using the installed app. 🎉</p>
+        ) : (
+          <>
+            <p className="muted">
+              Add 2027Recap to your home screen for a full-screen, app-like experience — reminders work better too.
+            </p>
+            {canInstall ? (
+              <button className="btn primary full" onClick={installApp} type="button">
+                ⬇ Install 2027Recap
+              </button>
+            ) : (
+              <p className="tiny muted">
+                On iPhone/iPad: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>. On Android/Chrome: open
+                the browser menu → <strong>Install app</strong> (or “Add to Home screen”).
+              </p>
+            )}
+          </>
         )}
       </section>
 

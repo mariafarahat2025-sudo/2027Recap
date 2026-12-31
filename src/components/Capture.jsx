@@ -11,7 +11,16 @@ function pickMime() {
   return options.find((t) => MediaRecorder.isTypeSupported(t)) || '';
 }
 
-export default function Capture({ onClose, onSaved, hasClipToday }) {
+function shortDate(dateStr) {
+  return new Date(`${dateStr}T00:00:00Z`).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export default function Capture({ onClose, onSaved, hasClip, date = null }) {
+  const dayLabel = date ? shortDate(date) : null;
   const [step, setStep] = useState('choose'); // choose | camera | review | uploading
   const [error, setError] = useState('');
   const [cameraError, setCameraError] = useState('');
@@ -198,7 +207,7 @@ export default function Capture({ onClose, onSaved, hasClipToday }) {
     setStep('uploading');
     setError('');
     try {
-      const res = await api.uploadClip(review.blob, review.duration, review.source);
+      const res = await api.uploadClip(review.blob, review.duration, review.source, date);
       onSaved(res);
     } catch (err) {
       setError(err.message);
@@ -217,10 +226,12 @@ export default function Capture({ onClose, onSaved, hasClipToday }) {
   }
 
   return (
-    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Add today’s second">
+    <div className="sheet-backdrop" role="dialog" aria-modal="true" aria-label={dayLabel ? `Clip for ${dayLabel}` : 'Add today’s second'}>
       <div className="sheet">
         <div className="sheet-head">
-          <strong>{step === 'review' ? 'Looking good?' : 'Today’s Second'}</strong>
+          <strong>
+            {step === 'review' ? 'Looking good?' : dayLabel ? `Clip for ${dayLabel}` : 'Today’s Second'}
+          </strong>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             ✕
           </button>
@@ -229,9 +240,13 @@ export default function Capture({ onClose, onSaved, hasClipToday }) {
         {step === 'choose' && (
           <div className="choose">
             <p className="muted">
-              {hasClipToday
-                ? 'You already have a clip for today — adding another replaces it.'
-                : 'Film it right now, or grab one from your camera roll if you forgot earlier.'}
+              {dayLabel
+                ? hasClip
+                  ? `Replacing the clip you already have for ${dayLabel}.`
+                  : `Nothing filmed for ${dayLabel} yet — film it now or grab one from your camera roll.`
+                : hasClip
+                  ? 'You already have a clip for today — adding another replaces it.'
+                  : 'Film it right now, or grab one from your camera roll if you forgot earlier.'}
             </p>
             <button className="choice primary-choice" onClick={() => setStep('camera')} type="button">
               <span className="choice-emoji">🎥</span>
@@ -301,7 +316,7 @@ export default function Capture({ onClose, onSaved, hasClipToday }) {
             </p>
             {error && <p className="error">{error}</p>}
             <button className="btn primary full" type="button" onClick={save} disabled={step === 'uploading'}>
-              {step === 'uploading' ? 'Saving…' : 'Add to my recap'}
+              {step === 'uploading' ? 'Saving…' : dayLabel ? `Save clip for ${dayLabel}` : 'Add to my recap'}
             </button>
             <button className="link-btn" type="button" onClick={retake} disabled={step === 'uploading'}>
               {review.source === 'gallery' ? 'Pick a different clip' : 'Record again'}

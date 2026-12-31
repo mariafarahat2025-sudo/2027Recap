@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { seasonOf } from '../lib/season.js';
 
 function daysInYear(year) {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 366 : 365;
@@ -25,12 +26,15 @@ export default function Today({ me, onOpenCapture }) {
   const day = useMemo(() => dayOfYear(today), [today]);
   const pct = Math.round((day / total) * 100);
   const sealed = Boolean(todayClip?.locked);
+  const season = seasonOf(today);
 
   return (
     <div className="today">
       <header className="topbar">
         <div>
-          <p className="tiny muted">{prettyDate(today)}</p>
+          <p className="tiny muted">
+            {season.emoji} {prettyDate(today)}
+          </p>
           <h2>Hey {me.user.name}</h2>
         </div>
         <span className="pill">
