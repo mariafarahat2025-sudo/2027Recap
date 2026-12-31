@@ -134,6 +134,7 @@ function clipView(user, clip) {
     createdAt: clip.createdAt,
     locked,
     url: locked ? null : `/api/clips/${clip.id}/video`,
+    filename: `recap-${clip.date}.${String(clip.file || '').split('.').pop() || 'webm'}`,
   };
 }
 

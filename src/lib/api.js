@@ -36,12 +36,16 @@ export const api = {
   startYear: (payload) => request('/api/year/start', { method: 'POST', body: payload }),
   updateSettings: (payload) => request('/api/settings', { method: 'PATCH', body: payload }),
   recap: (year) => request(`/api/recap/${year}`),
+  recaps: () => request('/api/recaps'),
+  createRecap: (payload) => request('/api/recaps', { method: 'POST', body: payload }),
+  deleteRecap: (id) => request(`/api/recaps/${id}`, { method: 'DELETE' }),
+  deleteClip: (id) => request(`/api/clips/${id}`, { method: 'DELETE' }),
   pushKey: () => request('/api/notifications/key'),
   subscribePush: (payload) => request('/api/notifications/subscribe', { method: 'POST', body: payload }),
   unsubscribePush: () => request('/api/notifications/unsubscribe', { method: 'POST' }),
   testPush: () => request('/api/notifications/test', { method: 'POST' }),
 
-  async uploadClip(blob, duration, source) {
+  async uploadClip(blob, duration, source, date) {
     const res = await fetch('/api/clips', {
       method: 'POST',
       credentials: 'same-origin',
@@ -50,6 +54,7 @@ export const api = {
         'x-duration': String(duration),
         'x-source': source,
         'x-tz-offset': OFFSET(),
+        ...(date ? { 'x-date': date } : {}),
       },
       body: blob,
     });
