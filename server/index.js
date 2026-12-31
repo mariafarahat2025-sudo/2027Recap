@@ -307,7 +307,8 @@ app.post(
       if (typeof requested !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(requested)) {
         return res.status(400).json({ error: 'That clip date is not valid.' });
       }
-      if (new Date(`${requested}T00:00:00Z`).toISOString().slice(0, 10) !== requested) {
+      const parsed = new Date(`${requested}T00:00:00Z`);
+      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== requested) {
         return res.status(400).json({ error: 'That clip date is not valid.' });
       }
       if (Number(requested.slice(0, 4)) !== thisYear) {
