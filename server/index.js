@@ -21,6 +21,8 @@ const COOKIE = 'yr_session';
 const SESSION_DAYS = 60;
 const JOURNEY_YEAR = 2027;
 const MAX_RECAPS = 20;
+const MAX_CAPTION = 80;
+const MAX_ITEMS = 400;
 
 /* ---------------------------------- helpers --------------------------------- */
 
@@ -60,6 +62,13 @@ function verifyPassword(password, user) {
   const a = Buffer.from(hash, 'hex');
   const b = Buffer.from(user.passwordHash, 'hex');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// The device key is a password-derived verifier kept on the user's own device.
+// It lets an account be rebuilt after the server loses its data.
+function deviceKeyOk(key, user) {
+  if (typeof key !== 'string' || key.length < 24 || key.length > 200 || !user?.dkey) return false;
+  return verifyPassword(key, { salt: user.dkey.salt, passwordHash: user.dkey.hash });
 }
 
 function parseCookies(req) {
@@ -156,16 +165,8 @@ function detectVideo(buf, contentType) {
 
 app.get('/api/health', (req, res) => res.json({ ok: true, service: '2027recap' }));
 
-app.post('/api/auth/signup', (req, res) => {
-  const { email, password, name } = req.body || {};
-  if (!emailValid(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
-  if (typeof password !== 'string' || password.length < 6) {
-    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
-  }
+function newUser({ email, password, name, deviceKey }) {
   const normalized = email.trim().toLowerCase();
-  if (data().users.some((u) => u.email === normalized)) {
-    return res.status(409).json({ error: 'An account with that email already exists.' });
-  }
   const { salt, hash } = hashPassword(password);
   const user = {
     id: uid(8),
@@ -173,30 +174,84 @@ app.post('/api/auth/signup', (req, res) => {
     name: (typeof name === 'string' && name.trim().slice(0, 40)) || normalized.split('@')[0],
     salt,
     passwordHash: hash,
+    dkey: typeof deviceKey === 'string' && deviceKey.length >= 24 ? hashPassword(deviceKey) : null,
     createdAt: Date.now(),
     lastNotifiedDate: null,
     settings: defaultSettings(),
   };
   data().users.push(user);
+  return user;
+}
+
+function startSession(user, req, res) {
   const token = uid(32);
   data().sessions[token] = { userId: user.id, expiresAt: Date.now() + SESSION_DAYS * 86400000 };
   save();
   setSessionCookie(res, token, req);
+}
+
+app.post('/api/auth/signup', (req, res) => {
+  const { email, password, name, deviceKey } = req.body || {};
+  if (!emailValid(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
+  if (typeof password !== 'string' || password.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+  const normalized = email.trim().toLowerCase();
+  if (data().users.some((u) => u.email === normalized)) {
+    return res.status(409).json({ error: 'An account with that email already exists.', code: 'exists' });
+  }
+  const user = newUser({ email, password, name, deviceKey });
+  startSession(user, req, res);
   res.status(201).json({ user: publicUser(user) });
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const { email, password } = req.body || {};
+  const { email, password, deviceKey } = req.body || {};
   const normalized = String(email || '').trim().toLowerCase();
   const user = data().users.find((u) => u.email === normalized);
-  if (!user || typeof password !== 'string' || !verifyPassword(password, user)) {
-    return res.status(401).json({ error: 'Wrong email or password.' });
+  const passOk = Boolean(user) && typeof password === 'string' && verifyPassword(password, user);
+  const keyOk = Boolean(user) && deviceKeyOk(deviceKey, user);
+  if (!passOk && !keyOk) {
+    return res.status(401).json({
+      error: user ? 'Wrong password for this email.' : 'No account with that email was found.',
+      code: user ? 'bad_password' : 'no_account',
+    });
   }
-  const token = uid(32);
-  data().sessions[token] = { userId: user.id, expiresAt: Date.now() + SESSION_DAYS * 86400000 };
-  save();
-  setSessionCookie(res, token, req);
+  if (user && !user.dkey && typeof deviceKey === 'string' && deviceKey.length >= 24) {
+    user.dkey = hashPassword(deviceKey);
+  }
+  startSession(user, req, res);
   res.json({ user: publicUser(user) });
+});
+
+// Recovery: server data resets on every redeploy, so a returning user's account can
+// be rebuilt with the same email + password when the request comes from the device
+// that still holds the original vault key.
+app.post('/api/auth/recover', (req, res) => {
+  const { email, password, name, deviceKey } = req.body || {};
+  if (!emailValid(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
+  if (typeof password !== 'string' || password.length < 6) {
+    return res.status(400).json({ error: 'Enter the password you signed up with (6+ characters).' });
+  }
+  const normalized = email.trim().toLowerCase();
+  const existing = data().users.find((u) => u.email === normalized);
+  if (existing) {
+    const keyOk = deviceKeyOk(deviceKey, existing);
+    if (!keyOk && !verifyPassword(password, existing)) {
+      return res.status(401).json({ error: 'Wrong email or password.', code: 'bad_password' });
+    }
+    if (!existing.dkey && typeof deviceKey === 'string' && deviceKey.length >= 24) {
+      existing.dkey = hashPassword(deviceKey);
+    }
+    startSession(existing, req, res);
+    return res.json({ user: publicUser(existing), restored: false });
+  }
+  if (typeof deviceKey !== 'string' || deviceKey.length < 24) {
+    return res.status(409).json({ error: 'No account found for that email. Create one instead.', code: 'no_account' });
+  }
+  const user = newUser({ email, password, name, deviceKey });
+  startSession(user, req, res);
+  res.status(201).json({ user: publicUser(user), restored: true });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -268,7 +323,7 @@ app.post('/api/year/start', requireAuth, (req, res) => {
 
 app.patch('/api/settings', requireAuth, (req, res) => {
   const s = req.user.settings;
-  const { revealMode, reminderTime, timezoneOffset, remindersEnabled } = req.body || {};
+  const { revealMode, reminderTime, timezoneOffset, remindersEnabled, theme } = req.body || {};
   if (revealMode !== undefined) {
     if (revealMode !== 'surprise' && revealMode !== 'open') {
       return res.status(400).json({ error: 'Invalid reveal mode.' });
@@ -284,6 +339,10 @@ app.patch('/api/settings', requireAuth, (req, res) => {
     if (Number.isFinite(n) && Math.abs(n) <= 900) s.timezoneOffset = n;
   }
   if (remindersEnabled !== undefined) s.remindersEnabled = Boolean(remindersEnabled);
+  if (theme !== undefined) {
+    if (!['auto', 'light', 'dark'].includes(theme)) return res.status(400).json({ error: 'Theme must be auto, light or dark.' });
+    s.theme = theme;
+  }
   save();
   res.json(meView(req.user));
 });
@@ -378,7 +437,12 @@ app.delete('/api/clips/:id', requireAuth, (req, res) => {
   removeClipFile(clip);
   data().clips = data().clips.filter((c) => c.id !== clip.id);
   for (const recap of data().recaps || []) {
-    if (recap.userId === user.id) recap.clipIds = recap.clipIds.filter((id) => id !== clip.id);
+    if (recap.userId !== user.id) continue;
+    recap.clipIds = (recap.clipIds || []).filter((id) => id !== clip.id);
+    if (Array.isArray(recap.items)) recap.items = recap.items.filter((it) => it.clipId !== clip.id);
+  }
+  if (user.fullEdit && Array.isArray(user.fullEdit.items)) {
+    user.fullEdit.items = user.fullEdit.items.filter((it) => it.clipId !== clip.id);
   }
   save();
   res.json({ ok: true, me: meView(user) });

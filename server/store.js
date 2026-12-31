@@ -60,6 +60,7 @@ export function defaultSettings() {
     reminderTime: '20:00',
     timezoneOffset: 0,
     remindersEnabled: false,
+    theme: 'auto', // 'auto' (match device) | 'light' | 'dark'
     createdAt: Date.now(),
   };
 }
